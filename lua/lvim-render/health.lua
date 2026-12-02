@@ -778,6 +778,9 @@ function M.check()
                             format
                         )
                     )
+                elseif not state.ready then
+                    -- Lazy-loaded and no document opened yet: nothing has applied the mode.
+                    health.info(format .. '.code.fences = "show": applied by setup(), which has not run yet')
                 else
                     health.warn(format .. '.code.fences = "show" but the query was never resolved (setup order?)', {
                         "setup() applies this per format; a format reaching here was skipped.",
