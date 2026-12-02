@@ -157,18 +157,28 @@ generation-cancelled: a superseded rebuild never paints stale decorations.
 
 - Neovim 0.12+
 - [lvim-utils](https://github.com/lvim-tech/lvim-utils) (config merge + palette-bound highlights)
+- [lvim-ts](https://github.com/lvim-tech/lvim-ts) (grammar resolution and install)
+- [lvim-ui](https://github.com/lvim-tech/lvim-ui) (the windows, e.g. the table editor)
 - The treesitter parser of each format you use — `markdown` (+ `markdown_inline`), `typst`,
-  `org` (resolved and installed through
-  [lvim-ts](https://github.com/lvim-tech/lvim-ts) / [lvim-pkg](https://github.com/lvim-tech/lvim-pkg)
-  when present; any runtime-reachable parser works)
+  `org` (any runtime-reachable parser works)
+- Optional: [lvim-cmp](https://github.com/lvim-tech/lvim-cmp) (callout / checkbox completion),
+  [lvim-icons](https://github.com/lvim-tech/lvim-icons) (language devicons),
+  [lvim-pkg](https://github.com/lvim-tech/lvim-pkg) (the org grammar registration),
+  [lvim-table](https://github.com/lvim-tech/lvim-table) (table mode in the table editor),
+  [lvim-tex](https://github.com/lvim-tech/lvim-tex) (math symbol substitution)
 
 ## Installation
 
-With **lvim-installer** (the lvim-tech set's own installer), or with Neovim's native `vim.pack`:
+With **lvim-installer** (the lvim-tech set's own installer), or with Neovim's native `vim.pack`.
+lvim-pack reads `lua/lvim-render/pack.lua` and installs the required plugins by itself; other plugin managers do not, so list them.
+(lvim-pkg is listed because lvim-ts requires it.)
 
 ```lua
 vim.pack.add({
     "https://github.com/lvim-tech/lvim-utils",
+    "https://github.com/lvim-tech/lvim-pkg",
+    "https://github.com/lvim-tech/lvim-ts",
+    "https://github.com/lvim-tech/lvim-ui",
     "https://github.com/lvim-tech/lvim-render",
 })
 

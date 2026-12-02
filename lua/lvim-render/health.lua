@@ -7,12 +7,8 @@
 --
 ---@module "lvim-render.health"
 
-local config = require("lvim-render.config")
-local engine = require("lvim-render.engine")
-local fold = require("lvim-render.fold")
-local queries = require("lvim-render.queries")
-local split = require("lvim-render.split")
-local state = require("lvim-render.state")
+-- Loaded inside check(), after the dependency checks: these modules require the dependencies.
+local config, engine, fold, queries, split, state
 
 local fn = vim.fn
 local health = vim.health
@@ -92,8 +88,27 @@ function M.check()
     if pcall(require, "lvim-ts") then
         health.ok("lvim-ts found — grammars resolve and install through it")
     else
-        health.info("lvim-ts not found — grammar resolution falls back to the runtime mapping")
+        health.error("lvim-ts not found — required: grammar resolution and install")
     end
+
+    if pcall(require, "lvim-ui") then
+        health.ok("lvim-ui found")
+    else
+        health.error("lvim-ui not found — required: the plugin's windows")
+    end
+
+    -- the checks below load modules that require the dependencies
+    for _, dep in ipairs({ "lvim-utils.utils", "lvim-ts", "lvim-ui" }) do
+        if not pcall(require, dep) then
+            return
+        end
+    end
+    config = require("lvim-render.config")
+    engine = require("lvim-render.engine")
+    fold = require("lvim-render.fold")
+    queries = require("lvim-render.queries")
+    split = require("lvim-render.split")
+    state = require("lvim-render.state")
 
     if require("lvim-render.render").math_available() then
         health.ok("lvim-tex found — math substitutes through the SHARED symbol table (one map across the set)")

@@ -53,12 +53,17 @@ and latex (see `latex` under |lvim-render-config-markdown|) render;
 
 - Neovim 0.12 or newer (decoration providers, treesitter range parsing)
 - lvim-utils (option merge and the shared colour palette)
+- lvim-ts (grammar resolution and install)
+- lvim-ui (the windows, e.g. the table editor)
+- optional: lvim-cmp (callout / checkbox completion), lvim-icons (language
+  devicons), lvim-pkg (the org grammar registration), lvim-table (table mode
+  in the table editor), lvim-tex (math symbol substitution)
 - the treesitter parser of each format you use — `markdown` (with
   `markdown_inline`), `typst` and `org`. The org grammar is NOT in the
   community parser catalogue: lvim-render registers it with lvim-pkg from its
   own setup(), so installing this plugin is enough and no central
-  configuration is edited for it. When lvim-ts is installed the parser is
-  resolved and installed through it; any parser reachable on the runtimepath
+  configuration is edited for it. The parser is resolved and installed through
+  lvim-ts; any parser reachable on the runtimepath
   works. A buffer whose parser is missing attaches INERT — no decorations, no
   errors — and health names the missing grammar.
 
@@ -66,10 +71,15 @@ and latex (see `latex` under |lvim-render-config-markdown|) render;
 3. INSTALLATION                                     *lvim-render-installation*
 
 Install with lvim-installer (the lvim-tech set's own installer), or with
-Neovim's native |vim.pack|: >lua
+Neovim's native |vim.pack|. lvim-pack reads `lua/lvim-render/pack.lua` and installs the required plugins by itself;
+other plugin managers do not, so list them.
+(lvim-pkg is listed because lvim-ts requires it.) >lua
 
     vim.pack.add({
         "https://github.com/lvim-tech/lvim-utils",
+        "https://github.com/lvim-tech/lvim-pkg",
+        "https://github.com/lvim-tech/lvim-ts",
+        "https://github.com/lvim-tech/lvim-ui",
         "https://github.com/lvim-tech/lvim-render",
     })
 
@@ -954,7 +964,7 @@ windowed to what is on screen.
 
 `:checkhealth lvim-render` reports:
 
-- the environment: Neovim version, lvim-utils, lvim-ts, the fold-refresh
+- the environment: Neovim version, lvim-utils, lvim-ts, lvim-ui, the fold-refresh
   seam;
 - each format's status: active with its grammar, disabled, waiting on a
   later phase, or missing its parser (with the install hint);
