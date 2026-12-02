@@ -419,10 +419,7 @@ local function sync_box_cursor(buf)
             inside = true
         end
     end
-    local ok, cursor = pcall(require, "lvim-utils.cursor")
-    if ok and type(cursor.mark_hide_buffer) == "function" then
-        cursor.mark_hide_buffer(buf, inside or nil)
-    end
+    require("lvim-utils.cursor").mark_hide_buffer(buf, inside or nil)
 end
 
 --- One line's total screen rows in the current window — wrap, virtual lines and concealed rows
@@ -908,15 +905,9 @@ function M.attach(buf)
         return
     end
 
-    -- The grammar comes through lvim-ts when it is around (it resolves `b:lvim_ts_lang` overrides
-    -- and can install on demand); the runtime mapping answers otherwise. Inline require: optional
-    -- cross-plugin dependency.
-    local lang = nil
-    local ok_ts, lvim_ts = pcall(require, "lvim-ts")
-    if ok_ts and lvim_ts.lang_for_buf ~= nil then
-        lang = lvim_ts.lang_for_buf(buf)
-    end
-    lang = lang or vim.treesitter.language.get_lang(ft) or ft
+    -- The grammar comes through lvim-ts (it resolves `b:lvim_ts_lang` overrides and can install on
+    -- demand); the runtime mapping answers when it names none.
+    local lang = require("lvim-ts").lang_for_buf(buf) or vim.treesitter.language.get_lang(ft) or ft
 
     ---@type LvimRenderBufState
     local new_st = {

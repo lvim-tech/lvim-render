@@ -266,10 +266,7 @@ end
 ---@param group string?
 ---@return [string, string][]|false
 local function resolve_icon(text, group)
-    local ok, iconlib = pcall(require, "lvim-utils.icons")
-    if not (ok and iconlib.ui_text) then
-        return false
-    end
+    local iconlib = require("lvim-utils.icons")
     local t, h, img = iconlib.ui_text(text, group)
     if not img then
         -- a glyph with no image while the others are images comes back padded to their two cells
