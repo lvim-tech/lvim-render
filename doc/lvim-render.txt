@@ -809,7 +809,7 @@ What it draws:
                        so the row shifts by the ordinal's real width
     / Term: text       the marker becomes a glyph, the term takes
                        LvimRenderTerm
-    *strong* _emph_    the delimiters conceal; the styling stays treesitter's
+    `*strong*` _emph_    the delimiters conceal; the styling stays treesitter's
     `raw`              a padded pill, the backticks concealed to the padding
     ```lang … ```      a background band + a language chip
     https://…          a bare url gets the link icon. There is nothing to
@@ -870,7 +870,7 @@ What it draws:
                        behind
     [ ] / [X]          the configured state glyph (a node of its own here,
                        unlike markdown's bare token run)
-    *b* /i/ _u_ +s+    the delimiters conceal, paired as above
+    `*b*` /i/ _u_ +s+    the delimiters conceal, paired as above
     =verbatim= ~code~  org's two inline-code spellings, both as padded pills
     #+begin_src …      a background band + a language chip, and the code
                        inside SYNTAX-HIGHLIGHTED: the org grammar ships no
