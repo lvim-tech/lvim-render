@@ -156,6 +156,41 @@ local function screen_rows(win)
     return top, top + api.nvim_win_get_height(win) - 1
 end
 
+--- The screen rectangles of the floating windows over `win` (a picker, an editor, a menu): a glyph is written to
+--- the terminal, not to a cell, so it does not know that a float lies over it.
+---@param win integer
+---@return integer[][] rects  { top, left, bottom, right }, 1-based, border included
+local function floats_over(win)
+    local rects = {}
+    for _, w in ipairs(api.nvim_tabpage_list_wins(0)) do
+        local c = api.nvim_win_get_config(w)
+        if w ~= win and c.relative ~= "" and c.hide ~= true then
+            local pos = fn.win_screenpos(w)
+            rects[#rects + 1] = {
+                pos[1] - 1,
+                pos[2] - 1,
+                pos[1] + api.nvim_win_get_height(w),
+                pos[2] + api.nvim_win_get_width(w),
+            }
+        end
+    end
+    return rects
+end
+
+---@param rects integer[][]
+---@param it LvimRenderSizeItem
+---@param p table  screenpos()
+---@return boolean
+local function covered(rects, it, p)
+    local right = p.col + it.s * fn.strdisplaywidth(it.text) - 1
+    for _, r in ipairs(rects) do
+        if p.row <= r[3] and p.row + it.s - 1 >= r[1] and p.col <= r[4] and right >= r[2] then
+            return true
+        end
+    end
+    return false
+end
+
 ---@type table<integer, table<integer, true>>  window → the buffer rows Neovim has painted since the last flush
 local dirty = {}
 
@@ -195,12 +230,16 @@ function M.flush()
             local wanted = {}
             local had = drawn[win] or {}
             local now = {}
+            local rects = floats_over(win)
             if active then
                 for _, it in ipairs(list) do
                     local k = key(it)
                     wanted[k] = true
                     local p = fn.screenpos(win, it.row + 1, 1)
-                    if p.row > 0 and p.row + it.s - 1 <= bottom then
+                    if p.row > 0 and p.row + it.s - 1 <= bottom and covered(rects, it, p) then
+                        -- under a float: not written (it would show over it); written when the float is gone
+                        now[k] = nil
+                    elseif p.row > 0 and p.row + it.s - 1 <= bottom then
                         now[k] = true
                         if not had[k] or (dirty[win] and dirty[win][it.row]) then
                             local meta = ("s=%d"):format(it.s)
@@ -236,7 +275,7 @@ function M.flush()
                 local _, bottom = screen_rows(win)
                 for _, it in ipairs(list) do
                     local p = fn.screenpos(win, it.row + 1, 1)
-                    if p.row > 0 and p.row + it.s - 1 <= bottom then
+                    if p.row > 0 and p.row + it.s - 1 <= bottom and not covered(floats_over(win), it, p) then
                         local meta = ("s=%d"):format(it.s)
                         if it.n then
                             meta = meta .. (":n=%d:d=%d"):format(it.n, it.d)
@@ -281,6 +320,16 @@ local function schedule(slow)
         vim.schedule(M.flush)
     end
 end
+
+-- A window opened or closed: a float may now lie over a glyph, or leave one.
+api.nvim_create_autocmd({ "WinNew", "WinClosed" }, {
+    group = api.nvim_create_augroup("LvimRenderSizingFloats", { clear = true }),
+    callback = function()
+        if next(items) ~= nil then
+            schedule(false)
+        end
+    end,
+})
 
 --- The persistent lane was written (reserved rows added or taken away): the layout moved under whatever
 --- was drawn, so the flush that follows repaints the screen first. A no-op while nothing is sized.
