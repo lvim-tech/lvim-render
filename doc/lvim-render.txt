@@ -776,6 +776,8 @@ stay. >lua
         enabled = true,
         force = false,     -- skip the terminal check
         settle = 40,       -- ms the layout is left alone before writing
+        band = false,      -- true: a sized heading keeps its tinted band
+        bold = true,       -- the bold face of the font (the plain one is thin)
         all = {},          -- every format
         markdown = { h1 = 3, h2 = 2, h3 = 1, h4 = 1, h5 = 1, h6 = 1 },
     }

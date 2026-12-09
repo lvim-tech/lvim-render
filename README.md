@@ -166,6 +166,8 @@ sizing = {
     enabled = true,
     force = false,       -- true: skip the terminal check (a terminal that has OSC 66 and is not detected)
     settle = 40,         -- ms the layout is left alone before the letters are written
+    band = false,        -- true: a sized heading keeps its tinted band (headings.band) behind the letters
+    bold = true,         -- the bold face of the terminal's font; the plain one is thin at these sizes
     all = {},            -- every format
     markdown = { h1 = 3, h2 = 2, h3 = 1, h4 = 1, h5 = 1, h6 = 1 },   -- the defaults; org, typst, latex alike
 }

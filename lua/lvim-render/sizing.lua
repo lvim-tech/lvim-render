@@ -118,10 +118,11 @@ end
 --- The colours of a group as a terminal SGR sequence (reset first, so nothing is inherited).
 ---@param group string
 ---@return string
-local function sgr(group)
+local function sgr(group, band)
     local hl = api.nvim_get_hl(0, { name = group, link = false })
     local out = { "0" }
-    if hl.bold then
+    -- a bold face is the heavier cut of the terminal's font: the plain one is thin at these sizes
+    if hl.bold or (config.sizing or {}).bold ~= false then
         out[#out + 1] = "1"
     end
     if hl.italic then
@@ -133,8 +134,10 @@ local function sgr(group)
     if hl.fg then
         rgb(38, hl.fg)
     end
-    if hl.bg then
-        rgb(48, hl.bg)
+    -- no band: the letters sit on the window's own background, not on the heading's tint
+    local bg = band and hl.bg or api.nvim_get_hl(0, { name = "Normal", link = false }).bg
+    if bg then
+        rgb(48, bg)
     end
     return "\27[" .. table.concat(out, ";") .. "m"
 end
@@ -142,7 +145,7 @@ end
 ---@param it LvimRenderSizeItem
 ---@return string
 local function key(it)
-    return table.concat({ it.row, it.s, it.n or 0, it.d or 0, it.group, it.text }, "\1")
+    return table.concat({ it.row, it.s, it.n or 0, it.d or 0, it.group, it.band and 1 or 0, it.text }, "\1")
 end
 
 --- The rows of the window the screen has, 1-based: top, bottom.
@@ -204,7 +207,7 @@ function M.flush()
                             if it.n then
                                 meta = meta .. (":n=%d:d=%d"):format(it.n, it.d)
                             end
-                            out[#out + 1] = ("\27[%d;%dH%s\27]66;%s;%s\7"):format(p.row, p.col, sgr(it.group), meta, it.text)
+                            out[#out + 1] = ("\27[%d;%dH%s\27]66;%s;%s\7"):format(p.row, p.col, sgr(it.group, it.band), meta, it.text)
                         end
                     elseif had[k] then
                         now[k] = true -- scrolled partly out: whatever is left goes with the scroll
@@ -238,7 +241,7 @@ function M.flush()
                         if it.n then
                             meta = meta .. (":n=%d:d=%d"):format(it.n, it.d)
                         end
-                        out[#out + 1] = ("\27[%d;%dH%s\27]66;%s;%s\7"):format(p.row, p.col, sgr(it.group), meta, it.text)
+                        out[#out + 1] = ("\27[%d;%dH%s\27]66;%s;%s\7"):format(p.row, p.col, sgr(it.group, it.band), meta, it.text)
                     end
                 end
             end

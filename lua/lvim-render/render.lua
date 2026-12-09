@@ -744,11 +744,11 @@ local function emit_scaled(ctx, row, title, size, grp, band)
         rows[#rows + 1] = { { string.rep(" ", width), band and grp or "Normal" } }
     end
     op(ctx, row, 0, {
-        virt_text = { { string.rep(" ", fn.strdisplaywidth(line_at(ctx, row))), grp } },
+        virt_text = { { string.rep(" ", band and fn.strdisplaywidth(line_at(ctx, row)) or width), band and grp or "Normal" } },
         virt_text_pos = "overlay",
         hl_mode = "combine",
     })
-    ctx.ops[#ctx.ops].scale = { row = row, text = title, s = s, n = n, d = d, group = grp }
+    ctx.ops[#ctx.ops].scale = { row = row, text = title, s = s, n = n, d = d, group = grp, band = band }
     if #rows > 0 then
         op(ctx, row, 0, { virt_lines = rows, virt_lines_above = false })
     end
@@ -830,7 +830,7 @@ local function emit_heading(ctx, node, setext)
             end
             title = plain_title(title or "")
             if title ~= "" then
-                emit_scaled(ctx, sr, title, { s, n, d }, grp, hconf.band == true)
+                emit_scaled(ctx, sr, title, { s, n, d }, grp, hconf.band == true and (config.sizing or {}).band == true)
                 return
             end
         end
