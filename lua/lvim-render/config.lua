@@ -515,6 +515,27 @@ local M = {
     -- background can never wash out foreground colours; `heading_text` sits ABOVE treesitter and
     -- is what `headings.text = "accent"` paints the title with.
     priorities = { band = 10, heading_text = 110 },
+    -- Element sizes through the kitty TEXT SIZING protocol (OSC 66), where the terminal has it (kitty,
+    -- not through tmux / zellij): a scaled element is drawn s × s cells per character and takes s rows;
+    -- in INSERT and REPLACE every element is plain text again. A size is an integer 1..7, or
+    -- { s = 2, n = 3, d = 4 } for the glyph at n/d of the s × s block; 1 (or nil) leaves it plain.
+    -- Per format, then `all` for every format (a format's own entry wins). The names `h1` … `h6` are
+    -- the heading levels; an element of your OWN is a table with the treesitter node type of the format's
+    -- grammar (or a whole query that captures @el) and a size, e.g.
+    --   markdown = { quote = { node = "block_quote", size = 2, strip = "^>%s*" },
+    --                note = { query = "(strong_emphasis) @el", size = 2, group = "Title" } }
+    -- (`strip` is a Lua pattern cut off the front of the text, `group` the highlight group it is drawn in.)
+    -- Only an element that is alone on its line(s) is sized; one in the middle of a line stays plain.
+    sizing = {
+        enabled = true,
+        force = false, -- true: skip the terminal check (a terminal that has OSC 66 and is not detected)
+        settle = 40, -- ms the layout is left alone before the big letters are written (after a mode or text change)
+        all = {},
+        markdown = { h1 = 3, h2 = 2, h3 = 1, h4 = 1, h5 = 1, h6 = 1 },
+        org = { h1 = 3, h2 = 2, h3 = 1, h4 = 1, h5 = 1, h6 = 1 },
+        typst = { h1 = 3, h2 = 2, h3 = 1, h4 = 1, h5 = 1, h6 = 1 },
+        latex = { h1 = 3, h2 = 2, h3 = 1, h4 = 1, h5 = 1, h6 = 1 },
+    },
     fold = {
         enabled = true,
         headings = true,

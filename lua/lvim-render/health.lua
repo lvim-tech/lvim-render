@@ -598,6 +598,23 @@ function M.check()
         )
     )
 
+    -- element sizes (kitty text sizing): is the terminal able, and is every configured size valid
+    local sizing = require("lvim-render.sizing")
+    if not config.sizing.enabled then
+        health.ok("sizing: off (sizing.enabled = false)")
+    elseif sizing.capable() then
+        health.ok("sizing: on — the terminal draws OSC 66 text sizes (headings and your own elements)")
+    else
+        health.info("sizing: this terminal does not draw OSC 66 (kitty >= 0.40, not through tmux/zellij): elements stay plain")
+    end
+    local size_problems = sizing.problems()
+    for _, m in ipairs(size_problems) do
+        health.warn("sizing." .. m)
+    end
+    if config.sizing.enabled and #size_problems == 0 then
+        health.ok("sizing: every configured size is valid")
+    end
+
     if config.fold.enabled and config.fold.headings then
         health.ok("fold: headings fold (foldexpr/foldtext owned while attached)")
         check_template("fold.text.title", config.fold.text.title, { "icon", "title", "count" })

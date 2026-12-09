@@ -23,6 +23,7 @@
 local config = require("lvim-render.config")
 local highlights = require("lvim-render.highlights")
 local state = require("lvim-render.state")
+local sizing = require("lvim-render.sizing")
 local entities = require("lvim-render.data.entities")
 local emoji = require("lvim-render.data.emoji")
 
@@ -110,6 +111,7 @@ M.SLACK = 2
 ---@field row integer  0-based
 ---@field col integer  0-based
 ---@field opts vim.api.keyset.set_extmark
+---@field scale LvimRenderSizeItem|nil  an element drawn at a size: the title for lvim-render.sizing, which writes it to the terminal
 
 ---@type table<string, vim.treesitter.Query|false>  format → compiled BLOCK query
 local block_queries = {}
@@ -575,6 +577,7 @@ end
 ---@class LvimRenderWalkCtx
 ---@field buf integer
 ---@field win integer
+---@field format string  the format being walked ("markdown", "org", "typst", "latex")
 ---@field fconf LvimRenderFormatConfig
 ---@field shape LvimRenderShape  how this format spells the parts the emitters read
 ---@field first integer  0-based first walked row
@@ -707,6 +710,50 @@ end
 
 -- ── block emitters ───────────────────────────────────────────────────────────
 
+--- A title as plain text for the sized line: the inline markup that would only show as stray
+--- punctuation in big letters is dropped (a link keeps its label, emphasis its words).
+---@param text string
+---@return string
+local function plain_title(text)
+    text = text:gsub("!?%[([^%]]*)%]%b()", "%1"):gsub("%[%[([^%]|]*)|?([^%]]*)%]%]", function(a, b)
+        return b ~= "" and b or a
+    end)
+    text = text:gsub("[`*~]", ""):gsub("(%s)_+", "%1"):gsub("_+(%s)", "%1"):gsub("^_+", ""):gsub("_+$", "")
+    return vim.trim(text)
+end
+
+--- Draw the line `row` at `size`: its source text is blanked, the rows the bigger glyphs need are
+--- reserved under it (persistent virtual lines in the band's colours), and the title goes to the
+--- sizing module, which writes it to the terminal after the redraw.
+---@param ctx LvimRenderWalkCtx
+---@param row integer
+---@param title string
+---@param size { [1]: integer, [2]: integer|nil, [3]: integer|nil }  s, n, d
+---@param grp string  the highlight group of the text and the reserved rows
+---@param band boolean
+local function emit_scaled(ctx, row, title, size, grp, band)
+    local s, n, d = size[1], size[2], size[3]
+    local width = math.max(text_width(ctx), 1)
+    -- the bigger glyphs take s cells each: what does not fit is cut, never wrapped
+    local fit = math.max(1, math.floor(width / s))
+    if fn.strdisplaywidth(title) > fit then
+        title = fn.strcharpart(title, 0, math.max(fit - 1, 1)) .. "…"
+    end
+    local rows = {}
+    for _ = 2, s do
+        rows[#rows + 1] = { { string.rep(" ", width), band and grp or "Normal" } }
+    end
+    op(ctx, row, 0, {
+        virt_text = { { string.rep(" ", fn.strdisplaywidth(line_at(ctx, row))), grp } },
+        virt_text_pos = "overlay",
+        hl_mode = "combine",
+    })
+    ctx.ops[#ctx.ops].scale = { row = row, text = title, s = s, n = n, d = d, group = grp }
+    if #rows > 0 then
+        op(ctx, row, 0, { virt_lines = rows, virt_lines_above = false })
+    end
+end
+
 ---@param ctx LvimRenderWalkCtx
 ---@param node TSNode
 ---@param setext boolean
@@ -763,6 +810,32 @@ local function emit_heading(ctx, node, setext)
         end
     end
 
+    -- SIZED: the title as big letters (kitty text sizing), instead of the icon and the concealed marker. Only a
+    -- one-line ATX-style heading in a terminal that can, and not while a mode edits (see lvim-render.sizing).
+    if not setext and not raw and sr == end_row and sizing.active() then
+        local s, n, d = sizing.size_of(ctx.format, "h" .. level)
+        if s ~= nil then
+            local line = line_at(ctx, sr)
+            local title
+            if LATEX_SECTIONS[node:type()] then
+                for child in node:iter_children() do
+                    if child:type():sub(1, 11) == "curly_group" then
+                        title = ts.get_node_text(child, ctx.buf):sub(2, -2)
+                        break
+                    end
+                end
+            elseif marker ~= nil then
+                local _, _, _, mec2 = marker:range()
+                title = line:sub(mec2 + 1)
+            end
+            title = plain_title(title or "")
+            if title ~= "" then
+                emit_scaled(ctx, sr, title, { s, n, d }, grp, hconf.band == true)
+                return
+            end
+        end
+    end
+
     -- The icon is anchored at the END of the marker, never at column 0: inline virt_text
     -- anchored inside a concealed range is concealed WITH it (measured — the icon vanished),
     -- and the marker's own trailing space then provides the gap between icon and title.
@@ -808,6 +881,64 @@ local function emit_heading(ctx, node, setext)
             virt_text_pos = "overlay",
             hl_mode = "combine",
         })
+    end
+end
+
+---@type table<string, Query|false>  the user's own sized elements' queries, by language + source (false = does not parse)
+local element_queries = {}
+
+--- The elements of the user's own (config.sizing[format] / [all] entries that name a treesitter `node`
+--- or a whole `query` capturing @el): a node that sits alone on one line is drawn at its size.
+---@param ctx LvimRenderWalkCtx
+---@param root TSNode
+---@param lang string
+local function emit_user_sized(ctx, root, lang)
+    if not sizing.active() then
+        return
+    end
+    local conf = config.sizing
+    for _, scope in ipairs({ conf.all, conf[ctx.format] }) do
+        for name, spec in pairs(type(scope) == "table" and scope or {}) do
+            if type(spec) == "table" and (spec.node ~= nil or spec.query ~= nil) and not name:match("^h[1-6]$") then
+                local s, n, d = sizing.size_of(ctx.format, name)
+                if s == nil and scope == conf.all then
+                    s, n, d = sizing.parse(spec.size)
+                end
+                local src = spec.query or ("(%s) @el"):format(spec.node)
+                local ck = lang .. "\0" .. src
+                if s ~= nil and element_queries[ck] == nil then
+                    local ok, q = pcall(ts.query.parse, lang, src)
+                    element_queries[ck] = ok and q or false
+                end
+                local q = element_queries[ck]
+                if s ~= nil and q then
+                    for id, node in q:iter_captures(root, ctx.buf, ctx.first, ctx.last + 1) do
+                        if q.captures[id] == "el" then
+                            local sr, sc, er, ec = node:range()
+                            -- a node that ends at column 0 ends on the row before
+                            if ec == 0 and er > sr then
+                                er = er - 1
+                                ec = #line_at(ctx, er)
+                            end
+                            local line = line_at(ctx, sr)
+                            -- alone on ONE line: the line is the element, nothing else is on it
+                            if sr == er and vim.trim(line:sub(1, sc)) == "" and vim.trim(line:sub(ec + 1)) == "" then
+                                if not revealed(ctx, sr, sr) then
+                                    local text = line:sub(sc + 1, ec)
+                                    if spec.strip ~= nil then
+                                        text = text:gsub(spec.strip, "", 1)
+                                    end
+                                    local title = plain_title(text)
+                                    if title ~= "" then
+                                        emit_scaled(ctx, sr, title, { s, n, d }, spec.group or "Normal", false)
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
     end
 end
 
@@ -4178,6 +4309,7 @@ function M.collect(win, buf, top, bot)
     local ctx = {
         buf = buf,
         win = win,
+        format = st.format,
         fconf = fconf,
         shape = SHAPE[st.format] or SHAPE.markdown,
         first = 0,
@@ -4349,6 +4481,9 @@ function M.collect(win, buf, top, bot)
             end
         end
     end
+
+    -- The elements of the user's own that are sized (config.sizing[format]).
+    emit_user_sized(ctx, root, st.lang)
 
     -- The grammarless elements (==mark==, :emoji:, #tag), after the inline pass has recorded
     -- what to stay out of.

@@ -153,6 +153,42 @@ generation-cancelled: a superseded rebuild never paints stale decorations.
   window-local options and other machinery legitimately writes them), and restored on
   `:LvimRender off`. A fighting owner is named by `:checkhealth`, never silently tolerated.
 
+## Big letters (kitty text sizing)
+
+In kitty (>= 0.40, not through tmux or zellij) an element can be drawn at a **size** through the terminal's
+text sizing protocol (OSC 66): `3` is three times as big, three cells wide and three rows high per character.
+The plugin reserves the rows under the element, blanks its source text, and writes the letters to the
+terminal after each redraw. In **insert and replace mode every element is plain text again**; in normal and
+visual mode they are big. Elsewhere (another terminal, tmux) nothing is sized and the band and icon stay.
+
+```lua
+sizing = {
+    enabled = true,
+    force = false,       -- true: skip the terminal check (a terminal that has OSC 66 and is not detected)
+    settle = 40,         -- ms the layout is left alone before the letters are written
+    all = {},            -- every format
+    markdown = { h1 = 3, h2 = 2, h3 = 1, h4 = 1, h5 = 1, h6 = 1 },   -- the defaults; org, typst, latex alike
+}
+```
+
+- **Per format**, with `all` for every format (the format's own entry wins, and so does its explicit `1`).
+- **A size** is an integer `1`..`7`, or `{ s = 2, n = 3, d = 4 }` for the glyph at n/d of the 2 x 2 block.
+  `1` (or nothing) leaves an element plain.
+- **`h1` … `h6`** are the heading levels. A heading is sized when it is on one line; its markup (`**`, links) is
+  not drawn in big letters, and a title wider than the window is cut with `…`.
+- **Elements of your own**: an entry that is a table with a treesitter `node` type of the format's grammar (or a
+  whole `query` that captures `@el`) and a `size`:
+
+  ```lua
+  markdown = {
+      quote = { node = "block_quote", size = 2, strip = "^>%s*" },   -- strip: a Lua pattern cut off the front
+      note  = { query = "(strong_emphasis) @el", size = 2, group = "Title" },  -- group: the colours it is drawn in
+  }
+  ```
+
+  Only an element that is alone on its line is sized; one in the middle of a line stays plain.
+- `:checkhealth lvim-render` says whether the terminal can and names every size that is not valid.
+
 ## Requirements
 
 - Neovim 0.12+

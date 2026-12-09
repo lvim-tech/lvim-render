@@ -19,6 +19,7 @@ local config = require("lvim-render.config")
 local fold = require("lvim-render.fold")
 local queries = require("lvim-render.queries")
 local render = require("lvim-render.render")
+local sizing = require("lvim-render.sizing")
 local state = require("lvim-render.state")
 
 local api = vim.api
@@ -1988,6 +1989,9 @@ local function reconcile_inline(buf, ns, top, bot, wanted, dry)
             end
         end
     end
+    if changed and not dry then
+        sizing.touch()
+    end
     return changed
 end
 
@@ -2051,6 +2055,7 @@ function M.start()
     api.nvim_set_decoration_provider(render.ns, {
         on_win = function(_, win, buf, top, bot)
             if not M.eligible(buf) then
+                sizing.forget(win)
                 return false
             end
             local started = uv.hrtime()
@@ -2124,6 +2129,16 @@ function M.start()
                     end
                 end)
             end
+            -- the elements drawn at a size (kitty text sizing): handed to the module that writes them
+            -- to the terminal once this redraw is done
+            ---@type LvimRenderSizeItem[]
+            local sized = {}
+            for i = 1, #ops do
+                if ops[i].scale ~= nil then
+                    sized[#sized + 1] = ops[i].scale
+                end
+            end
+            sizing.set(win, sized)
             state.reveal[win] = reveal
             M.stats.windows = M.stats.windows + 1
             M.stats.ops = M.stats.ops + #ops

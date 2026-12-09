@@ -20,6 +20,7 @@ CONTENTS                                                *lvim-render-contents*
     9. API .................................... |lvim-render-api|
    10. The side-by-side preview ............... |lvim-render-split|
    10a The table editor ..................... |lvim-render-table-editor|
+   10b Big letters (kitty text sizing) ...... |lvim-render-sizing|
    11. Completion ............................. |lvim-render-completion|
    12. Typst .................................. |lvim-render-typst-render|
    13. Org .................................... |lvim-render-org-render|
@@ -759,6 +760,48 @@ to their widest cell; markdown's delimiter row keeps the alignment the source
 declared; org gets its own `+` separator; nothing outside the table's rows is
 touched. The formatting is IDEMPOTENT — a formatter that reformats its own
 output differently corrupts a file a little more on every visit.
+
+==============================================================================
+BIG LETTERS (KITTY TEXT SIZING)                              *lvim-render-sizing*
+
+In kitty (>= 0.40, not through tmux or zellij) an element can be drawn at a
+size through the terminal's text sizing protocol (OSC 66): `3` is three times
+as big, three cells wide and three rows high per character. The plugin
+reserves the rows under the element, blanks its source text and writes the
+letters to the terminal after each redraw. In INSERT and REPLACE mode every
+element is plain text again; in normal and visual mode they are big. Where the
+terminal cannot (another terminal, tmux) nothing is sized and the band and icon
+stay. >lua
+    sizing = {
+        enabled = true,
+        force = false,     -- skip the terminal check
+        settle = 40,       -- ms the layout is left alone before writing
+        all = {},          -- every format
+        markdown = { h1 = 3, h2 = 2, h3 = 1, h4 = 1, h5 = 1, h6 = 1 },
+    }
+<
+  Per format (markdown, org, typst, latex), with `all` for every format; the
+  format's own entry wins, and so does its explicit `1`.
+
+  A SIZE is an integer 1..7, or { s = 2, n = 3, d = 4 } for the glyph at n/d of
+  the 2 x 2 block. 1 (or nothing) leaves an element plain.
+
+  `h1` .. `h6` are the heading levels. A heading is sized when it is on one
+  line; its markup is not drawn in big letters and a title wider than the window
+  is cut with an ellipsis.
+
+  ELEMENTS OF YOUR OWN are entries that are a table with a treesitter `node`
+  type of the format's grammar (or a whole `query` capturing @el) and a size: >lua
+    markdown = {
+        quote = { node = "block_quote", size = 2, strip = "^>%s*" },
+        note  = { query = "(strong_emphasis) @el", size = 2, group = "Title" },
+    }
+<
+  `strip` is a Lua pattern cut off the front of the text, `group` the highlight
+  group it is drawn in. Only an element alone on its line is sized.
+
+  `:checkhealth lvim-render` says whether the terminal can and names every size
+  that is not valid.
 
 ==============================================================================
 11. COMPLETION                                       *lvim-render-completion*
