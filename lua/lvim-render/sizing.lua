@@ -151,28 +151,87 @@ local function screen_rows(win)
     return top, top + api.nvim_win_get_height(win) - 1
 end
 
---- Write every visible item of every window. An item that was on screen and is not now (it moved, was
---- edited, the mode changed) first gets the screen repainted — Neovim cannot know those cells are stale.
+---@type table<integer, table<integer, true>>  window → the buffer rows Neovim has painted since the last flush
+local dirty = {}
+
+--- Neovim repaints a row it has to: the cells under a glyph written there are then its own again, and the
+--- glyph has to be written once more. A row it does NOT repaint keeps the glyph untouched — writing it again
+--- (what the first version did after every redraw) is what made the letters blink.
+local ns = api.nvim_create_namespace("LvimRenderSizing")
+api.nvim_set_decoration_provider(ns, {
+    on_win = function(_, win)
+        return items[win] ~= nil and #items[win] > 0
+    end,
+    on_line = function(_, win, _, row)
+        dirty[win] = dirty[win] or {}
+        dirty[win][row] = true
+    end,
+})
+
+--- Write the items that need it. A glyph is written when it is new, or when Neovim has painted its row since;
+--- one that is already on screen is left alone (a scroll moves it with the text, the terminal does that). An
+--- item that WAS drawn and is gone from the walk while its row is in view (the mode changed, the text was
+--- edited) leaves cells Neovim thinks are blank: `:mode` repaints everything once.
 ---@return nil
 function M.flush()
     pending = false
     if repainting then
         return
     end
-    local out, now = {}, {}
+    local out = {}
     local stale = false
     for win, list in pairs(items) do
         if not api.nvim_win_is_valid(win) then
-            items[win], drawn[win] = nil, nil
+            items[win], drawn[win], dirty[win] = nil, nil, nil
         else
-            local keys = {}
+            local active = M.active()
+            local first, last = fn.line("w0", win) - 1, fn.line("w$", win) - 1
             local _, bottom = screen_rows(win)
-            if M.active() then
+            local wanted = {}
+            local had = drawn[win] or {}
+            local now = {}
+            if active then
+                for _, it in ipairs(list) do
+                    local k = key(it)
+                    wanted[k] = true
+                    local p = fn.screenpos(win, it.row + 1, 1)
+                    if p.row > 0 and p.row + it.s - 1 <= bottom then
+                        now[k] = true
+                        if not had[k] or (dirty[win] and dirty[win][it.row]) then
+                            local meta = ("s=%d"):format(it.s)
+                            if it.n then
+                                meta = meta .. (":n=%d:d=%d"):format(it.n, it.d)
+                            end
+                            out[#out + 1] = ("\27[%d;%dH%s\27]66;%s;%s\7"):format(p.row, p.col, sgr(it.group), meta, it.text)
+                        end
+                    elseif had[k] then
+                        now[k] = true -- scrolled partly out: whatever is left goes with the scroll
+                    end
+                end
+            end
+            for k in pairs(had) do
+                local row = tonumber(k:match("^(%d+)"))
+                if not wanted[k] and row ~= nil and row >= first and row <= last then
+                    stale = true
+                end
+            end
+            drawn[win] = now
+            dirty[win] = nil
+        end
+    end
+    if stale or (relayout and #out > 0) then
+        relayout = false
+        repainting = true
+        pcall(vim.cmd, "mode")
+        repainting = false
+        -- everything is blank now: every visible item is written again
+        out = {}
+        for win, list in pairs(items) do
+            if api.nvim_win_is_valid(win) and M.active() then
+                local _, bottom = screen_rows(win)
                 for _, it in ipairs(list) do
                     local p = fn.screenpos(win, it.row + 1, 1)
                     if p.row > 0 and p.row + it.s - 1 <= bottom then
-                        local k = ("%s@%d:%d"):format(key(it), p.row, p.col)
-                        keys[k] = true
                         local meta = ("s=%d"):format(it.s)
                         if it.n then
                             meta = meta .. (":n=%d:d=%d"):format(it.n, it.d)
@@ -181,52 +240,41 @@ function M.flush()
                     end
                 end
             end
-            for k in pairs(drawn[win] or {}) do
-                if not keys[k] then
-                    stale = true
-                end
-            end
-            now[win] = keys
         end
-    end
-    drawn = now
-    if #out == 0 and not stale then
+    elseif #out == 0 then
         relayout = false
-    end
-    if stale or (relayout and #out > 0) then
-        relayout = false
-        repainting = true
-        pcall(vim.cmd, "mode")
-        repainting = false
     end
     if #out > 0 then
-        api.nvim_ui_send("\0277" .. table.concat(out) .. "\27[0m\0278")
+        api.nvim_ui_send("\27[?2026h\0277" .. table.concat(out) .. "\27[0m\0278\27[?2026l")
     end
-end
-
---- (tests / debugging) the items per window as the last walks left them.
-function M._items()
-    return items
 end
 
 ---@type uv.uv_timer_t|nil
 local timer
 
---- Ask for a flush once the layout has settled: a change of mode or text takes a few redraws to get
---- the reserved rows right (the persistent lane is written between them), and writing before that puts
---- the glyphs where the rows are about to leave. Every request restarts the wait.
+--- Ask for a flush. Right after the redraw in progress (the next tick) when only glyphs need writing: the
+--- longer the cells stay as Neovim painted them (blank, under a glyph), the longer the blink. After the layout
+--- has settled when `slow` (a change of mode or text takes a few redraws to get the reserved rows right, the
+--- persistent lane is written between them, and glyphs written before that land where the rows are about to
+--- leave): every such request restarts the wait.
+---@param slow boolean?
 ---@return nil
-local function schedule()
-    pending = true
-    timer = timer or vim.uv.new_timer()
-    timer:stop()
-    timer:start(
-        (config.sizing or {}).settle or 40,
-        0,
-        vim.schedule_wrap(function()
-            M.flush()
-        end)
-    )
+local function schedule(slow)
+    if slow then
+        pending = true
+        timer = timer or vim.uv.new_timer()
+        timer:stop()
+        timer:start(
+            (config.sizing or {}).settle or 40,
+            0,
+            vim.schedule_wrap(function()
+                M.flush()
+            end)
+        )
+    elseif not pending then
+        pending = true
+        vim.schedule(M.flush)
+    end
 end
 
 --- The persistent lane was written (reserved rows added or taken away): the layout moved under whatever
@@ -239,7 +287,7 @@ function M.touch()
     end
     if sized then
         relayout = true
-        schedule()
+        schedule(true)
     end
 end
 
@@ -248,10 +296,20 @@ end
 ---@param list LvimRenderSizeItem[]
 ---@return nil
 function M.set(win, list)
-    local had = items[win] ~= nil and #items[win] > 0
+    local before = items[win]
     items[win] = list
-    if #list > 0 or had then
-        schedule()
+    local changed = (before ~= nil and #before or 0) ~= #list
+    if not changed then
+        for i, it in ipairs(list) do
+            if key(it) ~= key(before[i]) then
+                changed = true
+                break
+            end
+        end
+    end
+    if #list > 0 or changed then
+        -- the same items as before: only glyphs may need writing (fast); other items: the layout moved (slow)
+        schedule(changed)
     end
 end
 
@@ -261,7 +319,7 @@ end
 function M.forget(win)
     if items[win] ~= nil and #items[win] > 0 then
         items[win] = {}
-        schedule()
+        schedule(true)
     else
         items[win] = nil
     end
