@@ -31,6 +31,8 @@ local M = {}
 ---@field n integer|nil   fraction numerator (with d): the glyph is n/d of the block
 ---@field d integer|nil
 ---@field group string    the highlight group whose colours the text takes
+---@field col integer|nil   the byte column the title starts at in the source line, when the line is laid out so that
+---   every source character takes the cells of its glyph (the cursor and selections then land on the glyphs)
 
 ---@type table<integer, LvimRenderSizeItem[]>  window → the items its last walk produced
 local items = {}
@@ -117,8 +119,10 @@ end
 
 --- The colours of a group as a terminal SGR sequence (reset first, so nothing is inherited).
 ---@param group string
+---@param band boolean|nil
+---@param over { fg: integer|nil, bg: integer|nil }|nil  colours that replace the group's (a selected or cursor glyph)
 ---@return string
-local function sgr(group, band)
+local function sgr(group, band, over)
     local hl = api.nvim_get_hl(0, { name = group, link = false })
     local out = { "0" }
     -- a bold face is the heavier cut of the terminal's font: the plain one is thin at these sizes
@@ -131,11 +135,12 @@ local function sgr(group, band)
     local function rgb(code, n)
         out[#out + 1] = ("%d;2;%d;%d;%d"):format(code, math.floor(n / 65536) % 256, math.floor(n / 256) % 256, n % 256)
     end
-    if hl.fg then
-        rgb(38, hl.fg)
+    local fg = over and over.fg or hl.fg
+    if fg then
+        rgb(38, fg)
     end
     -- no band: the letters sit on the window's own background, not on the heading's tint
-    local bg = band and hl.bg or api.nvim_get_hl(0, { name = "Normal", link = false }).bg
+    local bg = over and over.bg or (band and hl.bg or api.nvim_get_hl(0, { name = "Normal", link = false }).bg)
     if bg then
         rgb(48, bg)
     end
@@ -154,6 +159,119 @@ end
 local function screen_rows(win)
     local top = fn.win_screenpos(win)[1]
     return top, top + api.nvim_win_get_height(win) - 1
+end
+
+
+--- The character of an aligned item that the byte column `col` (0-based, in the source line) falls on.
+---@param it LvimRenderSizeItem
+---@param col integer
+---@return integer idx 0-based
+local function char_at(it, col)
+    local nchars = fn.strchars(it.text)
+    local b = col - it.col
+    if b <= 0 then
+        return 0
+    end
+    if b >= #it.text then
+        return nchars - 1
+    end
+    return math.min(fn.charidx(it.text, b), nchars - 1)
+end
+
+--- What the cursor and a selection do to the characters of an aligned item: the selected span (0-based, inclusive)
+--- and the cursor's character (normal mode only — in a selection the cursor is part of it). A signature of both
+--- tells the flush that the item has to be written again.
+---@param win integer
+---@param it LvimRenderSizeItem
+---@return integer|nil from, integer|nil to, integer|nil cursor, string sig
+local function marks(win, it)
+    if win ~= api.nvim_get_current_win() then
+        return nil, nil, nil, ""
+    end
+    local mode = api.nvim_get_mode().mode
+    local cur = api.nvim_win_get_cursor(win)
+    local n = fn.strchars(it.text)
+    if mode == "v" or mode == "V" or mode == "\22" then
+        local a, b = fn.getpos("v"), fn.getpos(".")
+        if a[2] > b[2] or (a[2] == b[2] and a[3] > b[3]) then
+            a, b = b, a
+        end
+        local row = it.row + 1
+        if row < a[2] or row > b[2] then
+            return nil, nil, nil, ""
+        end
+        local from, to = 0, n - 1
+        if mode == "v" then
+            if row == a[2] then
+                from = char_at(it, a[3] - 1)
+            end
+            if row == b[2] then
+                to = char_at(it, b[3] - 1)
+            end
+        elseif mode == "\22" then
+            local c1, c2 = char_at(it, a[3] - 1), char_at(it, b[3] - 1)
+            from, to = math.min(c1, c2), math.max(c1, c2)
+        end
+        return from, to, nil, from .. "," .. to
+    end
+    if mode:sub(1, 1) == "n" and cur[1] - 1 == it.row then
+        local c = char_at(it, cur[2])
+        return nil, nil, c, "c" .. c
+    end
+    return nil, nil, nil, ""
+end
+
+---@type table<integer, table<string, string>>  window → item key → the signature of its marks as last written
+local written = {}
+
+--- The terminal bytes that draw `it` with its glyphs at the screen position `p`: one write for the whole title, or —
+--- for an item the cursor or a selection is on — runs of characters, the marked ones with the Visual colours (a
+--- selection) or the cursor's (the cursor character).
+---@param win integer
+---@param it LvimRenderSizeItem
+---@param p table  screenpos()
+---@return string
+local function glyphs(win, it, p)
+    local meta = ("s=%d"):format(it.s)
+    if it.n then
+        meta = meta .. (":n=%d:d=%d"):format(it.n, it.d)
+    end
+    local function at(row, col, text, over)
+        return ("\27[%d;%dH%s\27]66;%s;%s\7"):format(row, col, sgr(it.group, it.band, over), meta, text)
+    end
+    if it.col == nil then
+        return at(p.row, p.col, it.text)
+    end
+    local from, to, cursor = marks(win, it)
+    if from == nil and cursor == nil then
+        return at(p.row, p.col, it.text)
+    end
+    local grp = api.nvim_get_hl(0, { name = it.group, link = false })
+    local vis = api.nvim_get_hl(0, { name = "Visual", link = false })
+    local norm = api.nvim_get_hl(0, { name = "Normal", link = false })
+    local sel = { fg = vis.fg or grp.fg, bg = vis.bg }
+    local cur = { fg = norm.bg, bg = grp.fg }
+    local out, cells, run, kind = {}, 0, {}, nil
+    local runstart = 0
+    local function flush_run()
+        if #run > 0 then
+            local over = kind == "sel" and sel or (kind == "cur" and cur or nil)
+            out[#out + 1] = at(p.row, p.col + runstart, table.concat(run), over)
+        end
+        run = {}
+    end
+    for i, ch in ipairs(fn.split(it.text, "\\zs")) do
+        local idx = i - 1
+        local k = (from ~= nil and idx >= from and idx <= to) and "sel" or (idx == cursor and "cur" or "plain")
+        if k ~= kind then
+            flush_run()
+            kind, runstart = k, cells
+        end
+        run[#run + 1] = ch
+        cells = cells + it.s * fn.strdisplaywidth(ch)
+    end
+    flush_run()
+    return table.concat(out)
 end
 
 ---@type table<integer, table<integer, true>>  window → the buffer rows Neovim has painted since the last flush
@@ -202,12 +320,11 @@ function M.flush()
                     local p = fn.screenpos(win, it.row + 1, 1)
                     if p.row > 0 and p.row + it.s - 1 <= bottom then
                         now[k] = true
-                        if not had[k] or (dirty[win] and dirty[win][it.row]) then
-                            local meta = ("s=%d"):format(it.s)
-                            if it.n then
-                                meta = meta .. (":n=%d:d=%d"):format(it.n, it.d)
-                            end
-                            out[#out + 1] = ("\27[%d;%dH%s\27]66;%s;%s\7"):format(p.row, p.col, sgr(it.group, it.band), meta, it.text)
+                        written[win] = written[win] or {}
+                        local sig = it.col ~= nil and select(4, marks(win, it)) or ""
+                        if not had[k] or (dirty[win] and dirty[win][it.row]) or written[win][k] ~= sig then
+                            written[win][k] = sig
+                            out[#out + 1] = glyphs(win, it, p)
                         end
                     elseif had[k] then
                         now[k] = true -- scrolled partly out: whatever is left goes with the scroll
@@ -237,11 +354,7 @@ function M.flush()
                 for _, it in ipairs(list) do
                     local p = fn.screenpos(win, it.row + 1, 1)
                     if p.row > 0 and p.row + it.s - 1 <= bottom then
-                        local meta = ("s=%d"):format(it.s)
-                        if it.n then
-                            meta = meta .. (":n=%d:d=%d"):format(it.n, it.d)
-                        end
-                        out[#out + 1] = ("\27[%d;%dH%s\27]66;%s;%s\7"):format(p.row, p.col, sgr(it.group, it.band), meta, it.text)
+                        out[#out + 1] = glyphs(win, it, p)
                     end
                 end
             end
@@ -281,6 +394,16 @@ local function schedule(slow)
         vim.schedule(M.flush)
     end
 end
+
+-- The cursor or a selection moved: the characters it is on are written again (nothing else is).
+api.nvim_create_autocmd({ "CursorMoved", "ModeChanged" }, {
+    group = api.nvim_create_augroup("LvimRenderSizingMarks", { clear = true }),
+    callback = function()
+        if next(items) ~= nil then
+            schedule(false)
+        end
+    end,
+})
 
 --- The persistent lane was written (reserved rows added or taken away): the layout moved under whatever
 --- was drawn, so the flush that follows repaints the screen first. A no-op while nothing is sized.

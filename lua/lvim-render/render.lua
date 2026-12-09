@@ -731,13 +731,19 @@ end
 ---@param size { [1]: integer, [2]: integer|nil, [3]: integer|nil }  s, n, d
 ---@param grp string  the highlight group of the text and the reserved rows
 ---@param band boolean
-local function emit_scaled(ctx, row, title, size, grp, band)
+---@param tcol integer|nil  the byte column where the title starts in the source line, when the title IS the source
+---   text from there to the line's end (nothing dropped, nothing cut): the line is then laid out so every source
+---   character takes the cells its big glyph takes, and the cursor and a selection land ON the glyphs
+local function emit_scaled(ctx, row, title, size, grp, band, tcol)
     local s, n, d = size[1], size[2], size[3]
     local width = math.max(text_width(ctx), 1)
     -- the bigger glyphs take s cells each: what does not fit is cut, never wrapped
     local fit = math.max(1, math.floor(width / s))
     if fn.strdisplaywidth(title) > fit then
         title = fn.strcharpart(title, 0, math.max(fit - 1, 1)) .. "…"
+    end
+    if tcol ~= nil and (fn.strdisplaywidth(title) > fit or line_at(ctx, row):sub(tcol + 1) ~= title) then
+        tcol = nil
     end
     local rows = {}
     for _ = 2, s do
@@ -748,7 +754,21 @@ local function emit_scaled(ctx, row, title, size, grp, band)
         virt_text_pos = "overlay",
         hl_mode = "combine",
     })
-    ctx.ops[#ctx.ops].scale = { row = row, text = title, s = s, n = n, d = d, group = grp, band = band }
+    ctx.ops[#ctx.ops].scale = { row = row, text = title, s = s, n = n, d = d, group = grp, band = band, col = tcol }
+    if tcol ~= nil and s > 1 then
+        -- the marker goes (concealed), and every character is followed by the cells its glyph covers beyond its own
+        if tcol > 0 then
+            op(ctx, row, 0, { end_col = tcol, conceal = "" })
+        end
+        local off = 0
+        for _, ch in ipairs(vim.fn.split(title, "\\zs")) do
+            off = off + #ch
+            op(ctx, row, tcol + off, {
+                virt_text = { { string.rep(" ", (s - 1) * fn.strdisplaywidth(ch)), "Normal" } },
+                virt_text_pos = "inline",
+            })
+        end
+    end
     if #rows > 0 then
         op(ctx, row, 0, { virt_lines = rows, virt_lines_above = false })
     end
@@ -816,7 +836,7 @@ local function emit_heading(ctx, node, setext)
         local s, n, d = sizing.size_of(ctx.format, "h" .. level)
         if s ~= nil then
             local line = line_at(ctx, sr)
-            local title
+            local title, tcol
             if LATEX_SECTIONS[node:type()] then
                 for child in node:iter_children() do
                     if child:type():sub(1, 11) == "curly_group" then
@@ -827,10 +847,11 @@ local function emit_heading(ctx, node, setext)
             elseif marker ~= nil then
                 local _, _, _, mec2 = marker:range()
                 title = line:sub(mec2 + 1)
+                tcol = mec2 + #title:match("^%s*")
             end
             title = plain_title(title or "")
             if title ~= "" then
-                emit_scaled(ctx, sr, title, { s, n, d }, grp, hconf.band == true and (config.sizing or {}).band == true)
+                emit_scaled(ctx, sr, title, { s, n, d }, grp, hconf.band == true and (config.sizing or {}).band == true, tcol)
                 return
             end
         end
