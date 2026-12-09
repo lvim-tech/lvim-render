@@ -47,7 +47,9 @@ local relayout = false
 --- multiplexer; `sizing.force` skips the guess.
 ---@return boolean
 function M.capable()
-    if (config.sizing or {}).force then
+    -- `force`, or LVIM_TEXT_SIZING=1 in the environment: a multiplexer that forwards OSC 66 (a zellij build
+    -- with it) announces itself this way, from the wrapper that starts it, for every pane
+    if (config.sizing or {}).force or vim.env.LVIM_TEXT_SIZING == "1" then
         return true
     end
     if capable == nil then

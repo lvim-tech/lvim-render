@@ -171,6 +171,8 @@ sizing = {
 }
 ```
 
+- **A multiplexer that forwards OSC 66** (a zellij build with it) is told so by `LVIM_TEXT_SIZING=1` in the
+  environment (set by the wrapper that starts it); `force = true` does the same from the config.
 - **Per format**, with `all` for every format (the format's own entry wins, and so does its explicit `1`).
 - **A size** is an integer `1`..`7`, or `{ s = 2, n = 3, d = 4 }` for the glyph at n/d of the 2 x 2 block.
   `1` (or nothing) leaves an element plain.
