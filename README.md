@@ -155,7 +155,7 @@ generation-cancelled: a superseded rebuild never paints stale decorations.
 
 ## Requirements
 
-- Neovim 0.12+
+- Neovim 0.13+
 - [lvim-utils](https://github.com/lvim-tech/lvim-utils) (config merge + palette-bound highlights)
 - [lvim-ts](https://github.com/lvim-tech/lvim-ts) (grammar resolution and install)
 - [lvim-ui](https://github.com/lvim-tech/lvim-ui) (the windows, e.g. the table editor)
